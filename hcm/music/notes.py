@@ -1,3 +1,7 @@
+import re
+from numbers import Integral
+
+
 notes = {
     'C0' : 16.35,
     'Db0': 17.32,
@@ -108,3 +112,21 @@ notes = {
     'Bb8': 7458.62,
     'B8' : 7902.13,
 }
+
+
+_NOTE_PATTERN = re.compile(r'([A-Ga-g])([#b]?)(-?\d+)')
+_SEMITONES = {'C': 0, 'D': 2, 'E': 4, 'F': 5, 'G': 7, 'A': 9, 'B': 11}
+
+
+def note_frequency(note):
+    """Convert an integer MIDI note or scientific pitch name to frequency in Hz."""
+    if isinstance(note, Integral) and not isinstance(note, bool):
+        midi = int(note)
+    elif isinstance(note, str) and (match := _NOTE_PATTERN.fullmatch(note)):
+        letter, accidental, octave = match.groups()
+        midi = 12 * (int(octave) + 1) + _SEMITONES[letter.upper()] + {'': 0, '#': 1, 'b': -1}[accidental]
+    else:
+        raise ValueError("provide a MIDI note, pitch name, or explicit frequency")
+    if not 0 <= midi <= 127:
+        raise ValueError("MIDI note must be in [0, 127]")
+    return 440.0 * 2 ** ((midi - 69) / 12)

@@ -1,33 +1,49 @@
 import numpy as np
+from scipy.integrate import solve_ivp
+
 from hcm.ts import normalize
 
-def lorenz(t, time_scale):
+
+def _derivative(state, sigma, rho, beta):
+    x, y, z = state
+    return np.array([sigma * (y - x), x * (rho - z) - y, x * y - beta * z])
+
+
+def lorenz(t, time_scale=1.0, *, sigma=10.0, rho=28.0, beta=8.0 / 3.0,
+           initial_state=(2.0, 3.0, 4.0), normalize_output=True):
+    """Sample the Lorenz system on a time grid in seconds.
+
+    `time_scale` is the number of simulation time units per output second.
+    Return x, y and z as separate arrays. By default each coordinate is peak
+    normalized for use as a control signal. Set normalize_output=False to
+    obtain the physical trajectory instead.
     """
-    Parameters s, r, b are fixed.
-    Initial conditions also fixed, but with slight random perturbation to keep it interesting.
-    """
-    # params
-    s = 10
-    r = 28
-    b = 8/3.
-    # initialize state vector
-    X0 = [2, 3, 4]
-    X = np.zeros([len(X0), len(t)])
-    # label state variables
-    x = X[0]
-    y = X[1]
-    z = X[2]
-    # assign initial condition
-    X[:, 0] = X0
-    # define time step
-    dt = (t[1] - t[0])*time_scale
-    # equations of motion
-    for n in range(0, len(t)-1):
-        x[n+1] = x[n] + dt * (s*(y[n] - x[n]))
-        y[n+1] = y[n] + dt * (r*x[n] - y[n] - x[n]*z[n])
-        z[n+1] = z[n] + dt * (x[n]*y[n] - b*z[n])
-    # normalize
-    x = normalize(x)
-    y = normalize(y)
-    z = normalize(z)
-    return x,y,z
+    t = np.asarray(t, dtype=float)
+    initial_state = np.asarray(initial_state, dtype=float)
+    if t.ndim != 1 or not np.all(np.isfinite(t)) or np.any(np.diff(t) <= 0):
+        raise ValueError("t must contain finite, strictly increasing sample times")
+    if not np.isfinite(time_scale) or time_scale < 0:
+        raise ValueError("time_scale must be nonnegative and finite")
+    if initial_state.shape != (3,) or not np.all(np.isfinite(initial_state)):
+        raise ValueError("initial_state must contain three finite coordinates")
+    if not np.all(np.isfinite([sigma, rho, beta])):
+        raise ValueError("Lorenz parameters must be finite")
+
+    def derivative(_, state):
+        return _derivative(state, sigma, rho, beta)
+
+    if len(t) < 2 or time_scale == 0:
+        trajectory = np.repeat(initial_state[:, None], len(t), axis=1)
+    else:
+        simulation_time = (t - t[0]) * time_scale
+        solution = solve_ivp(
+            derivative, (0.0, simulation_time[-1]), initial_state,
+            t_eval=simulation_time, method="DOP853", rtol=1e-8, atol=1e-10,
+        )
+        if not solution.success:
+            raise RuntimeError(solution.message)
+        trajectory = solution.y
+
+    if normalize_output:
+        return tuple(normalize(coordinate) for coordinate in trajectory)
+    return tuple(trajectory)

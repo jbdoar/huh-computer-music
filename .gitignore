@@ -3,3 +3,10 @@
 *.wav
 *.aiff
 .DS_Store
+build/
+dist/
+*.egg-info/
+hcm/signal/_filter_kernels*.so
+hcm/signal/_filter_kernels*.pyd
+hcm/signal/_synthesis_kernels*.so
+hcm/signal/_synthesis_kernels*.pyd

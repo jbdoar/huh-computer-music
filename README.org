@@ -1,3 +1,477 @@
-#+title: computer-music
+#+title: HCM — computer music
 
+HCM is a Python library for experimental music and sonification. Build musical
+control signals from dynamical systems, stochastic processes, sampled data or
+ordinary waveforms, then use them to synthesize sound. The aim is a composable,
+NumPy-based workflow that can be used for offline études and eventually for live
+coding and improvisation.
 
+* Getting started
+
+#+begin_src sh
+  python -m pip install -e .
+  python -m Demos.lorenz_etude --output lorenz-etude.wav
+#+end_src
+
+Run these commands from the repository root in a Python environment with NumPy
+and SciPy. The étude renders a one-minute stereo WAV from the three coordinates
+of the Lorenz system. Each voice explores C Mixolydian in a different register
+and at a different rhythmic subdivision. The trajectory also shapes dynamics.
+
+Experiment with the tempo, simulation speed, or length:
+
+#+begin_src sh
+  python -m Demos.lorenz_etude --duration 30 --tempo 120 --time-scale 2 --output slow.wav
+#+end_src
+
+* Subtractive synthesis
+
+The subtractive voice combines a phase-continuous oscillator, a resonant
+two-pole voltage-controlled filter and a gate-driven ADSR amplifier. Pitch,
+cutoff and resonance accept scalar values or sample-by-sample control arrays.
+The envelope can also be used independently to drive the filter or other
+parameters. The lower-level =VCF= supports lowpass, bandpass and highpass modes.
+
+#+begin_src sh
+  python -m Demos.subtractive_etude --output subtractive-etude.wav
+#+end_src
+
+In this étude, the Lorenz coordinates control pitch, resonance and brightness.
+Separate envelopes articulate the filter and the amplifier.
+
+#+begin_src python
+  import numpy as np
+  from hcm.signal.envelope import adsr
+  from hcm.synth import subtractive
+
+  sample_rate = 44100
+  gate = np.r_[np.ones(sample_rate), np.zeros(sample_rate // 2)]
+  filter_envelope = adsr(gate, sample_rate, attack=0.01, decay=0.2,
+                         sustain=0.2, release=0.15)
+  audio = subtractive(220, gate, sample_rate,
+                      cutoff=300 + 2500 * filter_envelope,
+                      resonance=2.0,
+                      attack=0.02, decay=0.15, sustain=0.6, release=0.3)
+#+end_src
+
+The gate includes time for the release tail. Envelope durations are in
+seconds, sustain is a level between zero and one, and resonance is the
+filter's quality factor Q. The oscillator is oversampled by default to reduce
+aliasing from sawtooth and square waves. Normalize or otherwise manage the
+output level when writing audio, since resonant filters can amplify the source.
+
+* Stateful filters
+
+The filter classes in =hcm.signal.filter= share =process(signal, **controls)=
+and =reset()=. Each instance retains its integrator or delay state between
+calls, so processing adjacent blocks yields the same result as processing the
+whole signal. Set an instance's cutoff or resonance attribute to change its
+default for subsequent blocks, or pass an individual block's control values.
+Use one instance per independent channel or voice.
+
+- =SOSFilter= implements fixed-coefficient cascades via SciPy. Construct it
+  from a matrix of second-order sections, or use =SOSFilter.butterworth=.
+- =StateVariableFilter= is a resonant two-pole filter with lowpass, bandpass,
+  highpass, notch and allpass modes. A mix of the low, band and high outputs
+  also allows continuous morphing between responses.
+- =LadderFilter= is a four-pole lowpass with feedback around the entire ladder.
+  Resonance is a feedback gain in [0, 4), distinct from the state-variable
+  filter's Q. Cutoff is the pole frequency of each underlying lowpass stage.
+  The optional drive saturates the summing node within the feedback loop.
+  Here the linear feedback equation is solved directly and the saturated
+  equation is solved iteratively at each sample.
+- =FilterCascade= combines independently configured filter instances in
+  series, with optional per-stage controls.
+
+#+begin_src python
+  import numpy as np
+  from hcm.signal.filter import FilterCascade, SOSFilter, StateVariableFilter
+
+  sample_rate = 44100
+  filter_chain = FilterCascade(
+      SOSFilter.butterworth(sample_rate, 60, mode='highpass'),
+      StateVariableFilter(sample_rate, 1200, resonance=2),
+  )
+  audio = np.random.default_rng(42).uniform(-1, 1, sample_rate)
+  cutoff = np.linspace(150, 5000, len(audio))
+  first = filter_chain.process(audio[:512], controls=[{}, {'cutoff': cutoff[:512]}])
+  second = filter_chain.process(audio[512:], controls=[{}, {'cutoff': cutoff[512:]}])
+  result = np.concatenate([first, second])
+#+end_src
+
+Compare the same subtractive étude using the ladder's saturating feedback:
+
+#+begin_src sh
+  python -m Demos.subtractive_etude --filter ladder --output ladder-etude.wav
+#+end_src
+
+Any filter instance can also be passed as =filter_model= to =subtractive=.
+Additional block controls can be passed via =filter_controls=. The original
+=VCF= function still renders from initial rest.
+
+The recursive filter and oscillator kernels are written in typed Python and
+compiled with Cython when building the package. NumPy and SciPy remain the
+core runtime dependencies. A source checkout can also run the same Python
+kernels without compiling them. To rebuild the accelerated kernels in place
+for development, run =python setup.py build_ext --inplace= after installing
+the development requirements.
+
+* Stateful instruments
+
+=Oscillator=, =ADSR= and =SubtractiveVoice= retain their state across blocks.
+The oscillator integrates frequency continuously in cycles; the ADSR retains
+its gate, stage, and current level. The voice combines these with an
+independently configured filter. Consecutive blocks produce the same signal
+as one whole-array render, within floating-point precision.
+
+#+begin_src python
+  import numpy as np
+  from hcm.signal.filter import LadderFilter
+  from hcm.synth import SubtractiveVoice
+
+  rate = 44100
+  voice = SubtractiveVoice(rate, filter_model=LadderFilter(rate, resonance=3.5, drive=0.7))
+  voice.note_on(110)
+  first = voice.process(512)
+  voice.filter.cutoff = 600
+  second = voice.process(512)
+  voice.note_off()
+  tail = voice.process(int(0.3 * rate))
+  audio = np.concatenate([first, second, tail])
+#+end_src
+
+For a sampled modulation signal, supply an array in a block's =frequency=,
+=amplitude=, =gate=, =cutoff= or =resonance= control. Explicit note-on events
+can retrigger the envelope even if the gate is already high. Attack, decay
+and sustain settings are captured on note-on; release is captured on note-off.
+An envelope can also be processed independently using a sampled gate or with
+=ADSR.process(num_samples=...)= after a note event.
+
+The oscillator uses causal FIR decimation when oversampling is enabled.
+Its =latency= property gives the resulting group delay in output samples
+(ten with oversampling, zero at the native sample rate). The =subtractive=
+offline function now uses this same voice implementation.
+
+Try the block-rendered Lorenz étude with note events and patch edits:
+
+#+begin_src sh
+  python -m Demos.block_etude --block-size 128 --output block-etude.wav
+#+end_src
+
+* Polyphony and live coding
+
+=PolyphonicSynth= manages a pool of independent subtractive voices. Notes can
+be MIDI numbers, names such as =C#4=, or arbitrary IDs with explicit frequencies.
+Velocity runs from zero to one and pan from -1 (left) to 1 (right). Note-off
+lets a voice's envelope release naturally. When the pool is full, the
+allocator prefers the quietest releasing voice, then the oldest held note.
+A stolen voice retains its phase, envelope level and filter memory when
+retriggered. Use distinct IDs to play overlapping notes of the same pitch.
+The stereo output uses a fixed master gain and equal-power panning.
+
+#+begin_src python
+  from hcm.polyphony import PolyphonicSynth
+  from hcm.signal.filter import LadderFilter
+  from hcm.synth import SubtractiveVoice
+
+  synth = PolyphonicSynth(44100, max_voices=8,
+                         voice_factory=lambda sr: SubtractiveVoice(
+                             sr, filter_model=LadderFilter(sr, resonance=3.2, drive=0.7)))
+  synth.note_on('C4', pan=-0.5)
+  synth.note_on('E4')
+  synth.note_on('G4', pan=0.5)
+  chord = synth.process(22050)
+  synth.set_patch(cutoff=500, resonance=3.7)
+  darker = synth.process(22050)
+  synth.all_notes_off()
+  tail = synth.process(13230)
+#+end_src
+
+Use a factory to give each voice an independent custom filter. Offline
+renderers can split blocks exactly at note event timestamps and supply shared
+sample-by-sample cutoff, resonance or amplitude controls.
+
+#+begin_src sh
+  python -m Demos.polyphonic_etude --output polyphonic-etude.wav
+#+end_src
+
+** Live audio output
+
+Install the optional PortAudio backend (on Linux it also needs the system
+PortAudio library), then start the interactive Python session:
+
+#+begin_src sh
+  python -m pip install -e '.[live]'
+  hcm-live --list-devices
+  hcm-live --voices 8 --block-size 512
+#+end_src
+
+Select a device with =--device INDEX=, or use =--filter svf= for a
+state-variable filter patch. Inside the session:
+
+#+begin_src python
+  chord('C4', 'E4', 'G4')
+  on('C3', pan=-0.5)
+  patch(cutoff=700, resonance=3.7, drive=0.9)
+  off('E4')
+  all_off()
+  panic()
+#+end_src
+
+=on= and =off= control individual notes, =chord= starts multiple notes at the
+same block boundary, =all_off= releases every note and
+=panic= clears all voices immediately. The =drive= parameter is for the
+ladder filter. Use =patch= to change envelope and filter settings on all
+voices. Commands are acknowledged after being applied at an audio block
+boundary. Ctrl-D or =exit()= closes the stream. The same functionality is
+available programmatically with =hcm.io.live.LiveAudio= as a context manager.
+While a stream is running, use its command methods to edit the instrument.
+
+The live output clips samples to the device's [-1, 1] range and exposes
+underflow and clipping counters. Adjust block size, voice count, or master
+gain to suit your device and machine. HCM's offline processing continues to
+run on NumPy and SciPy without the live extra.
+
+* Modulation and the musical clock
+
+A =Patch= wraps a =PolyphonicSynth= with a shared graph of stateful signal
+sources, transforms and a sample-based musical clock. A source used by
+several destinations advances once per block, including while the instrument
+is silent. The same configured patch works offline or through =LiveAudio=.
+
+Sources in =hcm.modulation= include:
+
+- =LFO=, a phase-continuous oscillator with a rate in Hz.
+- =Lorenz=, a running three-coordinate trajectory. The =x=, =y= and =z=
+  signals use fixed bipolar ranges suitable for modulation. The =raw_x=,
+  =raw_y= and =raw_z= signals preserve the physical coordinates. The Lorenz
+  source uses fourth-order Runge–Kutta integration with internal substeps
+  of at most 0.0025 simulation time units, and holds values between control
+  ticks. Increase the control rate or reduce speed if the step budget is
+  exceeded.
+- =LogisticMap=, a discrete chaotic map with editable parameter =r=.
+- =Noise= and =RandomWalk=, seeded and resettable stochastic sources.
+- =ArraySource=, a regularly sampled NumPy array held at its last value or
+  looped when exhausted. Specify its rate in Hz to replay control-rate data.
+- =XarraySource=, an optional adapter for labeled arrays with irregular
+  coordinates and independently selectable spatial channels.
+
+=MapRange= maps values to a linear or exponential range, =Quantize= converts
+bipolar control values to frequencies in a named scale or frequency array,
+=Hold= samples a signal at a lower rate, and =Clip= constrains its range.
+Signals also support scalar and signal arithmetic. These operations can
+share inputs without advancing the underlying source multiple times.
+
+#+begin_src python
+  from hcm.modulation import Lorenz, LFO, MapRange, Quantize, Clip
+  from hcm.patch import Patch
+  from hcm.polyphony import PolyphonicSynth
+
+  patch = Patch(PolyphonicSynth(44100, max_voices=6), tempo=120)
+  chaos = Lorenz(speed=4)
+  cutoff = Clip(MapRange(chaos.y, 300, 6000) + LFO(0.2) * 100, 100, 8000)
+  patch.route('cutoff', cutoff)
+  patch.route('resonance', MapRange(chaos.z, 0.7, 3.5))
+  patch.sequence('melody', Quantize(chaos.x, 'D Dorian'), every='eighth', gate=0.65)
+  audio = patch.process(44100)
+  patch.set_source(chaos, speed=2)
+  more_audio = patch.process(44100)
+#+end_src
+
+Route targets are =pitch= (absolute Hz for all sounding voices), =pitch_ratio=
+(relative pitch multiplier, keeping chord intervals), =cutoff=, =resonance=,
+=drive= (ladder filters), and =amplitude=. Use separate named sequences to
+give polyphonic lines independent pitch sources. Disconnect a target with
+=unroute= to restore the instrument's default. Source rates are fixed; the
+editable parameters include Lorenz speed and coefficients, LFO rate, random
+walk diffusion and drift, and mapping endpoints.
+
+The clock measures quarter-note beats from zero. Set tempo in BPM; tempo
+changes preserve the current beat position. Scheduled notes use absolute
+beat times, with durations in beats. Sequences accept subdivisions such as
+=eighth= or a numeric number of beats, and sample their pitch at each onset.
+Events are rendered on the first sample at or after their scheduled beat,
+independent of audio block size. Call =patch.position()= to obtain the sample
+index and exact beat. =stop_sequence= releases a pattern's held note;
+=panic= clears voices and cancels patterns and scheduled events. =reset=
+rewinds the remaining configured score, patterns and shared sources.
+
+The same commands are available in =hcm-live=:
+
+#+begin_src python
+  chaos = Lorenz(speed=4)
+  route('cutoff', MapRange(chaos.y, 150, 6500, exponential=True))
+  route('resonance', MapRange(chaos.z, 1.0, 3.9))
+  seq('lead', Quantize(chaos.x, 'D4 Dorian'), every='eighth', pan=-0.5)
+  seq('bass', Quantize(chaos.z, 'D2 Dorian'), every='quarter', pan=0.2)
+  edit(chaos, speed=2)
+  tempo(105)
+  sample, beat = position()
+  schedule('A3', beat + 1, 0.5)
+  stop_seq('lead')
+  panic()
+#+end_src
+
+The resonance ranges in this example suit the default live ladder patch.
+Use the audio command methods (including =edit=) for changes while a stream
+is running. A complete reusable patch is in =Demos/modulated_etude.py=:
+
+#+begin_src sh
+  python -m Demos.modulated_etude --output modulated-etude.wav
+#+end_src
+
+* Dynamical systems and parameter modulation
+
+The canonical models and generic model adapters live in =hcm.dynamical=.
+The original =hcm.dynamical.lorenz.lorenz= offline solver and the model names
+available from =hcm.modulation= retain their existing interfaces.
+
+The collection includes continuous flows (Lorenz, Rössler, Chua, Van der Pol,
+Kuramoto), discrete maps (logistic, Hénon, tent), and stochastic processes
+(Brownian random walks and Ornstein–Uhlenbeck). The generic =ODE= and
+=DiscreteMap= adapters accept user-defined equations and can also be used by
+model collections maintained outside HCM. The =ODE= derivative signature is
+=rhs(t, state, **parameters)=; a discrete map uses =step(state, **parameters)=.
+Named vector coordinates can be assigned physical ranges for bipolar
+modulation, with =raw_<name>= channels providing the original state values.
+
+#+begin_src python
+  from hcm.dynamical import ODE, Lorenz, LogisticMap
+  from hcm.modulation import LFO, MapRange, Quantize
+
+  def damped_oscillator(t, state, damping):
+      x, v = state
+      return v, -x - damping*v
+
+  oscillator = ODE(damped_oscillator, [1., 0.],
+                   parameters={'damping': MapRange(LFO(0.15), 0.05, 0.3)},
+                   names=('x', 'v'), ranges={'x': (-1, 1)}, rate=200)
+
+  chaos = Lorenz(rho=MapRange(LFO(0.05), 10, 45))
+  model = LogisticMap(r=MapRange(LFO(0.08), 2.8, 3.99))
+  melody = Quantize(model, 'D Dorian')
+#+end_src
+
+Model parameters may be finite scalars or mono modulation Signals, including
+another model's output or an array of external data. Parameters are sampled
+at the model's control ticks. The first tick emits the initial state, and
+each subsequent tick advances the preceding state using the parameter values
+at that tick. The ODE holds those values constant through its Runge–Kutta
+substeps. Speed controls simulation time relative to audio time and can also
+be a Signal. Shared parameter sources are evaluated once per block. Immediate
+feedback cycles in the signal graph are rejected.
+
+In the live shell, change a running model with either a scalar or a signal:
+
+#+begin_src python
+  model = LogisticMap(r=2.8, rate=4)
+  seq('bifurcation', Quantize(model, 'D Dorian'), every='eighth')
+  edit(model, r=MapRange(LFO(0.05), 2.8, 3.99))
+#+end_src
+
+An offline étude sweeps the logistic bifurcation parameter from 2.8 to 3.99:
+
+#+begin_src sh
+  python -m Demos.bifurcation_etude --output bifurcation-etude.wav
+#+end_src
+
+* Labeled data and weather sonification
+
+The optional data extra provides an =XarraySource= for xarray DataArrays and
+Dataset variables. It uses the actual coordinate spacing, including irregular
+timestamps and nonstandard CF calendars. The playback dimension defaults to
+=time=, and a =duration= in musical seconds stretches the coordinate span
+into that duration. Alternatively, =time_scale= gives the number of data
+seconds (for datetime or timedelta coordinates) or numeric coordinate units
+per musical second.
+
+#+begin_src sh
+  python -m pip install -e '.[data]'
+#+end_src
+
+#+begin_src python
+  import xarray as xr
+  from hcm.modulation import LogisticMap, MapRange, Quantize, XarraySource
+
+  with xr.open_dataset('weather.nc') as ds:
+      temperature = XarraySource(ds, variable='air', dim='time', duration=16,
+                                 selection={'time': slice('2013-01-01', '2013-02-01')})
+  west = temperature.channel(lat=47.5, lon=237.5, method='nearest')
+  middle = temperature.channel(lat=40, lon=255, method='nearest')
+  east = temperature.channel(lat=40, lon=285, method='nearest')
+  model = LogisticMap(rate=8, r=MapRange(middle, 2.8, 3.99, input_range=(250, 290)))
+  melody = Quantize(MapRange(west, -1, 1, input_range=(250, 290)), 'D Dorian')
+  brightness = MapRange(east, 200, 5000, input_range=(250, 290))
+#+end_src
+
+The example assumes temperatures in Kelvin and coordinates from the sample
+weather dataset. Use the physical units and coordinate labels from your own
+dataset. =XarraySource= retains data and coordinate metadata, and labeled
+channels share the same playback timeline. Variable and spatial/time
+selection can happen before constructing an adapter, which is important for
+large datasets. The selected values are loaded before the audio callback.
+Interpolation may be linear or =hold=. Missing values raise by default;
+=missing='interpolate'= fills interior gaps using the timeline and holds the
+nearest valid value at the ends. Entirely missing channels are rejected.
+
+The weather étude takes a local NetCDF file; the example uses the public NCEP
+air-temperature subset from [[https://github.com/pydata/xarray-data/blob/master/air_temperature.nc][xarray's tutorial data repository]]. It plays
+three locations across North America, using the middle location to drive the
+logistic model's bifurcation parameter.
+
+#+begin_src sh
+  curl -L -o air_temperature.nc https://raw.githubusercontent.com/pydata/xarray-data/master/air_temperature.nc
+  python -m Demos.weather_etude air_temperature.nc --start 2013-01-01 --end 2013-02-01 --output weather-etude.wav
+#+end_src
+
+For other weather datasets, use the corresponding =--variable=, =--time-dim=,
+=--lat-dim=, =--lon-dim=, =--locations= and =--value-range= options. Xarray's
+file backends may require additional packages depending on the file format.
+Install both the =data= and =live= extras to sonify labeled data interactively.
+
+* A minimal experiment
+
+#+begin_src python
+  from hcm.dynamical.lorenz import lorenz
+  from hcm.music.keys import keys
+  from hcm.music.music import scale_constructor, frequency_map
+  from hcm.music.notes import notes
+  from hcm.signal.signal import time
+  from hcm.signal.osc.oscillator import triangle
+  from hcm.signal.vco import VCO
+  from hcm.ts import sample_and_hold
+  from hcm.io.wav import wav_write
+  import numpy as np
+
+  sample_rate = 22050
+  t = time(0, 10, sample_rate)
+  x, y, z = lorenz(t, time_scale=4)
+  scale = scale_constructor(notes['C4'], keys['Mixolydian'], 2)
+  pitch = frequency_map(sample_and_hold(x, sample_rate, 5), scale)
+  audio = VCO(t, pitch, triangle)
+  wav_write('lorenz-melody.wav', sample_rate, audio.astype(np.float32))
+#+end_src
+
+The array returned by =Demos.lorenz_etude.render= can also be played or plotted
+in a notebook, for example with =IPython.display.Audio(audio.T, rate=44100)=.
+The original 2017 notebook, =Demos/computer_music.ipynb=, records earlier experiments.
+
+* Conventions
+
+- Sample times are in seconds, with a step of exactly 1 / sample_rate and no
+  duplicate endpoint. Duration is rounded to the nearest whole sample.
+- Frequency and sample-and-hold rates are in Hz. Tempo is in beats per minute.
+- Mono audio is a one-dimensional NumPy array and multichannel audio is shaped
+  (samples, channels).
+- =normalize= scales by absolute peak while preserving signal polarity. Zero
+  signals remain zero.
+- =lorenz= returns independently normalized x, y and z coordinates by default.
+  Use =normalize_output=False= to work with the underlying trajectory.
+- =VCO= integrates time-varying frequency to maintain continuous phase.
+- =frequency_map= maps a bipolar control signal to the nearest scale position.
+
+* Development
+
+#+begin_src sh
+  python -m unittest discover -s tests
+#+end_src

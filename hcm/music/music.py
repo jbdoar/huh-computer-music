@@ -1,52 +1,40 @@
 import numpy as np
 
-from scipy.interpolate import interp1d
-
 
 def scale_constructor(f0, key, num_octaves):
-    """
-    Makes a vector of frequencies to go over
-    """
-    init_octave = np.zeros(len(key))
-    for n in range(0, len(init_octave)):
-        init_octave[n] = f0 * 2**(key[n]/12.)
-    all_octaves = np.zeros([num_octaves, len(key)])
-    for i in range(0, num_octaves):
-        all_octaves[i] = 2**i * init_octave
-    return np.concatenate(all_octaves)
+    """Construct equal-tempered frequencies across the given number of octaves."""
+    key = np.asarray(key, dtype=float)
+    if key.ndim != 1 or not key.size or not np.all(np.isfinite(key)):
+        raise ValueError("key must contain a sequence of finite semitone intervals")
+    if not np.isfinite(f0) or f0 <= 0:
+        raise ValueError("root frequency must be positive and finite")
+    if not isinstance(num_octaves, (int, np.integer)) or num_octaves < 1:
+        raise ValueError("num_octaves must be a positive integer")
+
+    offsets = (12 * np.arange(num_octaves)[:, None] + key).ravel()
+    # The upper tonic of one octave is also the lower tonic of the next.
+    offsets = offsets[np.r_[True, np.diff(offsets) != 0]]
+    return f0 * 2 ** (offsets / 12.0)
 
 
 def frequency_map(signal, scale):
-    """
-    Takes a control voltage (CV) signal, whose range is on [-1.0, 1.0] and maps
-    it to a corresponding position on the scale.
-    Returns an array of
-    """
-    interp = interp1d([-1, 1], [0, len(scale)-1])
-    f = np.zeros(len(signal))
-    for n in range(0, len(signal)):
-        index = int(interp(signal[n]))
-        f[n] = scale[index]
-    return f
+    """Map a control signal in [-1, 1] to the nearest position in a scale."""
+    signal = np.asarray(signal, dtype=float)
+    scale = np.asarray(scale, dtype=float)
+    if scale.ndim != 1 or not scale.size or not np.all(np.isfinite(scale)):
+        raise ValueError("scale must contain a sequence of finite frequencies")
+    if not np.all(np.isfinite(signal)) or np.any(np.abs(signal) > 1):
+        raise ValueError("control signal must be finite and in [-1, 1]")
+    indices = np.rint((signal + 1) * (len(scale) - 1) / 2).astype(int)
+    return scale[indices]
 
 
 def tempo_to_frequency(tempo, note_duration):
-    """
-    Given tempo (in BPM) and note duration, gives corresponding frequency.
-    """
-    # assign appropriate numerical factor to note type
-    if note_duration == 'whole':
-        note = -2.0
-    if note_duration == 'half':
-        note = -1.0
-    if note_duration == 'quarter':
-        note = 0.0
-    if note_duration == 'eighth':
-        note = 1.0
-    if note_duration == 'sixteenth':
-        note = 2.0
-
-    # calculate frequency
-    frequency = (tempo/60.) * 2**note  # [Hz]
-    return frequency
-
+    """Return a note subdivision rate in Hz for the given tempo in BPM."""
+    subdivisions = {'whole': 0.25, 'half': 0.5, 'quarter': 1.0,
+                    'eighth': 2.0, 'sixteenth': 4.0}
+    if not np.isfinite(tempo) or tempo <= 0:
+        raise ValueError("tempo must be positive and finite")
+    if note_duration not in subdivisions:
+        raise ValueError(f"unknown note duration: {note_duration}")
+    return (tempo / 60.0) * subdivisions[note_duration]
