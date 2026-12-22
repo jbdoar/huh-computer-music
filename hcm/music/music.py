@@ -1,5 +1,7 @@
 import numpy as np
 
+from .const import DURATIONS
+
 
 def scale_constructor(f0, key, num_octaves):
     """Construct equal-tempered frequencies across the given number of octaves."""
@@ -29,12 +31,10 @@ def frequency_map(signal, scale):
     return scale[indices]
 
 
-def tempo_to_frequency(tempo, note_duration):
+def tempo_to_frequency(tempo, note_duration='quarter'):
     """Return a note subdivision rate in Hz for the given tempo in BPM."""
-    subdivisions = {'whole': 0.25, 'half': 0.5, 'quarter': 1.0,
-                    'eighth': 2.0, 'sixteenth': 4.0}
     if not np.isfinite(tempo) or tempo <= 0:
         raise ValueError("tempo must be positive and finite")
-    if note_duration not in subdivisions:
+    if note_duration not in DURATIONS:
         raise ValueError(f"unknown note duration: {note_duration}")
-    return (tempo / 60.0) * subdivisions[note_duration]
+    return (tempo / 60.0) * 2 ** DURATIONS[note_duration]

@@ -47,3 +47,17 @@ def lorenz(t, time_scale=1.0, *, sigma=10.0, rho=28.0, beta=8.0 / 3.0,
     if normalize_output:
         return tuple(normalize(coordinate) for coordinate in trajectory)
     return tuple(trajectory)
+
+
+def dlorenz(t, x, y, z, *, sigma=10.0, rho=28.0, beta=8.0 / 3.0,
+            normalize_output=True):
+    """Evaluate Lorenz derivatives at each supplied (unnormalized) state."""
+    t, x, y, z = (np.asarray(value, dtype=float) for value in (t, x, y, z))
+    if t.ndim != 1 or any(value.shape != t.shape for value in (x, y, z)):
+        raise ValueError("time and all three coordinates must have the same one-dimensional shape")
+    if not all(np.all(np.isfinite(value)) for value in (t, x, y, z, sigma, rho, beta)):
+        raise ValueError("time, coordinates and parameters must be finite")
+    derivatives = _derivative((x, y, z), sigma, rho, beta)
+    if normalize_output:
+        return tuple(normalize(coordinate) for coordinate in derivatives)
+    return tuple(derivatives)

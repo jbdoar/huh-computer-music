@@ -2,11 +2,67 @@
 
 import numpy as np
 
-from hcm.signal.envelope import ADSR
-from hcm.signal.filter import Filter, StateVariableFilter
-from hcm.signal.osc.oscillator import sawtooth
-from hcm.signal.signal import _sample_count
-from hcm.signal.vco import Oscillator
+from hcm.signal.envelope import ADSR, adsr
+from hcm.signal.filter import Filter, LadderFilter, StateVariableFilter, VCF
+from hcm.signal.noise.noise import brownian_noise, white_noise
+from hcm.signal.osc.oscillator import (sawtooth, sine_wave, square_wave,
+                                       sawtooth_wave, sine, square, triangle)
+from hcm.signal.signal import _sample_count, time as _time
+from hcm.signal.vco import Oscillator, VCO
+from hcm.ts import normalize, sample_and_hold as _sample_and_hold
+from hcm.music.music import frequency_map
+
+
+def time(T, t0=0, sample_rate=44100):
+    """Return sample times using the original duration-first signature."""
+    return _time(t0, T, sample_rate)
+
+
+def sample_and_hold(t, x, hold):
+    """Hold a signal on a time grid, or accept (signal, sample_rate, hold)."""
+    if np.ndim(x) == 0:
+        return _sample_and_hold(t, x, hold)
+    t, x = np.asarray(t, dtype=float), np.asarray(x)
+    if t.ndim != 1 or len(t) != len(x) or not np.all(np.isfinite(t)) or np.any(np.diff(t) <= 0):
+        raise ValueError("time must contain strictly increasing finite sample times matching the signal")
+    if not np.isfinite(hold) or hold <= 0:
+        raise ValueError("hold rate must be positive and finite")
+    if len(t) < 2:
+        return x.copy()
+    ticks = np.floor((t - t[0]) * hold + 1e-12)
+    starts = np.flatnonzero(np.diff(ticks, prepend=-1))
+    return x[np.repeat(starts, np.diff(np.append(starts, len(t))))]
+
+
+def amplifier(x1, x2, gain=1, bias=0):
+    """Apply gain, amplitude modulation and bias to a signal."""
+    return np.multiply(gain, np.multiply(x1, x2)) + bias
+
+
+VCA = amplifier
+
+
+def gate(x, threshold=0.5):
+    """Return a gate that is high at or above the threshold."""
+    return (np.asarray(x) >= threshold).astype(float)
+
+
+def envelope(gate, A, D, S, R, sample_rate=44100):
+    """Render an ADSR envelope with the original positional parameters."""
+    return adsr(gate, sample_rate, attack=A, decay=D, sustain=S, release=R)
+
+
+def lowpass(x, fc, k, sample_rate=44100):
+    """Four-pole lowpass with cutoff fc and ladder feedback gain k."""
+    return LadderFilter(sample_rate, fc, resonance=k).process(x)
+
+
+def highpass(x, fc, k, sample_rate=44100):
+    """Four-pole highpass with cutoff fc and ladder feedback gain k."""
+    x = np.asarray(x, dtype=float)
+    # Frequency mirroring converts the lowpass ladder into a highpass ladder.
+    sign = 1 - 2 * (np.arange(len(x)) % 2)
+    return sign * lowpass(sign * x, sample_rate / 2 - np.asarray(fc), k, sample_rate)
 
 
 class SubtractiveVoice:

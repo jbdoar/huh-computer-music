@@ -1,10 +1,11 @@
-#+title: HCM — computer music
+#+title: huh-computer-music — HCM
 
 HCM is a Python library for experimental music and sonification. Build musical
 control signals from dynamical systems, stochastic processes, sampled data or
 ordinary waveforms, then use them to synthesize sound. The aim is a composable,
 NumPy-based workflow that can be used for offline études and eventually for live
-coding and improvisation.
+coding and improvisation. HCM continues the original NumPy-based project by
+Jason Doar and Alex Merose and is distributed under the [[file:LICENSE.txt][MIT license]].
 
 * Getting started
 
@@ -23,6 +24,58 @@ Experiment with the tempo, simulation speed, or length:
 #+begin_src sh
   python -m Demos.lorenz_etude --duration 30 --tempo 120 --time-scale 2 --output slow.wav
 #+end_src
+
+* Original notebook API and sampling
+
+The original =import hcm= interface is available alongside the stateful
+classes. Its =time(T, t0=0, sample_rate=44100)= function uses duration first,
+while =hcm.signal.signal.time(t0, T, sample_rate)= uses start time first. Both
+create an endpoint-exclusive audio grid. The original oscillator functions
+accept scalar or array amplitude =A=, phase =phi= in radians, and pulse duty
+cycle or sawtooth width =d= where applicable.
+
+#+begin_src python
+  import hcm
+  from hcm.io import wav_write
+
+  rate = 44100
+  t = hcm.time(2, sample_rate=rate)
+  control = hcm.sine_wave(t, 2)
+  pitches = hcm.frequency_map(hcm.sample_and_hold(control, rate, 4),
+                              hcm.scale_constructor(261.63, hcm.KEYS['Mixolydian'], 2))
+  audio = hcm.VCO(t, pitches, hcm.sine_wave)
+  wav_write('melody.wav', rate, hcm.amplifier(audio, 0.1))
+#+end_src
+
+The original =envelope(gate, A, D, S, R, sample_rate=44100)= uses the stateful
+ADSR internally. =lowpass(x, fc, k)= and =highpass(x, fc, k)= use the new
+four-pole ladder topology, with feedback gain =k= in [0, 4).
+For sampled sound, =hcm.io.sample_reader= reads and peak-normalizes a WAV,
+=comparator= generates gates, =trigger= emits a single pulse on each threshold
+crossing, and =sampler= restarts playback at each trigger. The original
+Lorenz argument order is available through =hcm.lorenz(t, X0=..., time_scale=...)=.
+The submodule =hcm.dynamical.lorenz= also provides the offline solver, and
+=dlorenz= evaluates derivatives at the supplied physical coordinates.
+
+The [[file:Demos/huh_computer_music.ipynb][original notebook walkthrough]] has been updated to use these APIs.
+The [[file:Demos/Pycon2018-talk.ipynb][PyCon 2018 presentation]] is preserved as a historical notebook with its original imports and saved outputs.
+
+* The bish command line
+
+=bish= chains commands in the original Unix-style sound synthesis interface.
+The pipeline now uses consecutive sample blocks and the phase-continuous HCM
+oscillator. Unique command prefixes and initials work as before.
+
+#+begin_src sh
+  bish --help
+  bish period --count 2 -i 20 ts osc sm vco mul -c 0.05 trace
+  python -m pip install -e '.[live]'
+  bish period -i 100 ts osc quantize-frequency sm vco mul -c 0.05 speaker
+#+end_src
+
+The first pipeline prints two short audio blocks. The second plays until
+Ctrl-C. Use =period --count N= for a finite pipeline and =ts -r RATE= to
+choose a sample rate. The =speaker= command requires the optional live extra.
 
 * Subtractive synthesis
 

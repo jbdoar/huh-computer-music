@@ -1,5 +1,5 @@
 -r requirements.txt
-setuptools>=61
+setuptools>=77
 Sphinx
 mypy
 pylint

@@ -9,7 +9,7 @@ def _xarray():
     try:
         import xarray as xr
     except ImportError as error:
-        raise RuntimeError("install HCM's data extra to use xarray: pip install 'hcm[data]'") from error
+        raise RuntimeError("install HCM's data extra to use xarray: pip install 'huh-computer-music[data]'") from error
     return xr
 
 

@@ -1,14 +1,20 @@
 [build-system]
-requires = ["setuptools>=61", "Cython>=3.0"]
+requires = ["setuptools>=77", "Cython>=3.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "hcm"
+name = "huh-computer-music"
 version = "0.1.0"
 description = "Scientific computing tools for experimental music and sonification"
+authors = [
+    {name = "Jason Doar", email = "jbdoar@gmail.com"},
+    {name = "Alex Merose", email = "al@merose.com"},
+]
+license = "MIT"
+license-files = ["LICENSE.txt"]
 readme = {file = "README.org", content-type = "text/plain"}
 requires-python = ">=3.10"
-dependencies = ["numpy>=1.24", "scipy>=1.10"]
+dependencies = ["numpy>=1.24", "scipy>=1.10", "click>=8.1"]
 
 [project.optional-dependencies]
 live = ["sounddevice>=0.4"]
@@ -16,6 +22,7 @@ data = ["xarray>=2023.1", "cftime>=1.6"]
 
 [project.scripts]
 hcm-live = "hcm.live:main"
+bish = "hcm.bish:cli"
 
 [tool.setuptools.packages.find]
 include = ["hcm*"]

@@ -13,7 +13,7 @@ def _sounddevice():
     try:
         import sounddevice
     except ImportError as error:
-        raise RuntimeError("install HCM's live extra to use audio output: pip install 'hcm[live]'") from error
+        raise RuntimeError("install HCM's live extra to use audio output: pip install 'huh-computer-music[live]'") from error
     except OSError as error:
         raise RuntimeError(f"could not load PortAudio: {error}") from error
     return sounddevice

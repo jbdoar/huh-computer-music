@@ -6,6 +6,9 @@
 build/
 dist/
 *.egg-info/
+.venv/
+.ipynb_checkpoints/
+wheels/
 hcm/signal/_filter_kernels*.so
 hcm/signal/_filter_kernels*.pyd
 hcm/signal/_synthesis_kernels*.so
