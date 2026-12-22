@@ -58,6 +58,8 @@ The submodule =hcm.dynamical.lorenz= also provides the offline solver, and
 =dlorenz= evaluates derivatives at the supplied physical coordinates.
 
 The [[file:Demos/huh_computer_music.ipynb][original notebook walkthrough]] has been updated to use these APIs.
+The notebook writes peak-normalized 16-bit listening WAVs at -6 dBFS, using one gain
+for all channels and leaving the underlying synthesis and control arrays available for analysis.
 The [[file:Demos/Pycon2018-talk.ipynb][PyCon 2018 presentation]] is preserved as a historical notebook with its original imports and saved outputs.
 
 * The bish command line
